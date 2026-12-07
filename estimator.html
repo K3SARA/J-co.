@@ -79,6 +79,11 @@
                 <span class="estimator-choice-note">Warehouse logistics, van sale sync, legacy accounting bridge APIs.</span>
                 <span class="estimator-choice-pricing"></span>
               </button>
+              <button type="button" class="estimator-choice estimator-choice--wide" data-estimator-choice="project" data-name="Websites" data-sme-cost="150000" data-sme-weeks="3" data-corporate-cost="300000" data-corporate-weeks="5" aria-pressed="false">
+                <span class="estimator-choice-title">Websites</span>
+                <span class="estimator-choice-note">Business &amp; corporate sites, landing pages, e-commerce storefronts, CMS &amp; SEO setup.</span>
+                <span class="estimator-choice-pricing"></span>
+              </button>
             </div>
           </fieldset>
 
@@ -344,6 +349,7 @@
         try {
           const response = await fetch('/api/estimate', {
             method: 'POST',
+            signal: AbortSignal.timeout(30000),
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
           });

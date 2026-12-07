@@ -90,7 +90,8 @@ function hasSmtpConfig() {
 }
 
 function hasResendConfig() {
-  return Boolean(process.env.RESEND_API_KEY && process.env.RESEND_FROM_EMAIL);
+  const apiKey = process.env.RESEND_API_KEY || '';
+  return Boolean(apiKey && apiKey !== 're_xxxxxxxxx' && process.env.RESEND_FROM_EMAIL);
 }
 
 function normalizeEmailAddress(value) {
@@ -454,7 +455,8 @@ app.post('/api/estimate', async (req, res) => {
       'POS & Inventory System': { sme: 250000, corporate: 450000 },
       'Custom Web App / Portal': { sme: 280000, corporate: 600000 },
       'Mobile App (Cross-Platform)': { sme: 390000, corporate: 725000 },
-      'Enterprise Backend Services': { sme: 450000, corporate: 925000 }
+      'Enterprise Backend Services': { sme: 450000, corporate: 925000 },
+      'Websites': { sme: 150000, corporate: 300000 }
     };
     const designPrices = {
       'Clean & Modern': 0,
@@ -498,64 +500,55 @@ app.post('/api/estimate', async (req, res) => {
       `Timeline: ${cleanEstimatedDuration || 'Not specified'}`
     ].join('\n');
 
-    const smtpUser = process.env.SMTP_USER;
-    const smtpPass = process.env.SMTP_PASS;
-    const hasSmtpCredentials = Boolean(
-      smtpUser &&
-      smtpPass &&
-      smtpUser !== 'your-smtp-username' &&
-      smtpPass !== 'your-smtp-password'
-    );
-    const recipient = process.env.CAREERS_TO_EMAIL || 'hello@jnco.tech';
+    if (!hasResendConfig() && !hasSmtpConfig()) {
+      console.error('Estimate email not sent: no Resend or SMTP settings configured.\n', emailContent);
+      return res.status(503).json({ error: 'Email is not configured on the server.' });
+    }
 
-    if (hasSmtpCredentials) {
-      const transporter = nodemailer.createTransport({
-        host: process.env.SMTP_HOST || 'smtp.gmail.com',
-        port: Number(process.env.SMTP_PORT) || 587,
-        secure: process.env.SMTP_SECURE === 'true',
-        auth: {
-          user: smtpUser,
-          pass: smtpPass
-        }
-      });
-      const sentEmail = await transporter.sendMail({
-        from: process.env.SMTP_FROM || smtpUser,
-        to: recipient,
-        replyTo: cleanEmail,
-        subject: `New Project Lead: ${cleanName} (${cleanEmail}) - ${cleanEstimatedCost}`,
-        text: emailContent
-      });
+    const subject = `New Project Lead: ${cleanName} (${cleanEmail}) - ${cleanEstimatedCost || scopeTotal}`;
 
-      console.log('Estimate email sent via SMTP:', sentEmail.messageId);
-    } else if (process.env.RESEND_API_KEY && process.env.RESEND_API_KEY !== 're_xxxxxxxxx') {
+    // Same delivery order as the careers form: Resend (HTTPS, works on Railway) first, then SMTP.
+    if (hasResendConfig()) {
       const emailRes = await fetch('https://api.resend.com/emails', {
         method: 'POST',
+        signal: AbortSignal.timeout(15000),
         headers: {
-          'Authorization': `Bearer ${process.env.RESEND_API_KEY}`,
+          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          from: process.env.RESEND_FROM_EMAIL || 'J&co. Leads <onboarding@resend.dev>',
-          to: [recipient],
+          from: normalizeEmailAddress(process.env.RESEND_FROM_EMAIL),
+          to: [CAREERS_TO_EMAIL],
           reply_to: cleanEmail,
-          subject: `New Project Lead: ${cleanName} (${cleanEmail}) - ${cleanEstimatedCost}`,
+          subject,
           text: emailContent
         })
       });
 
-      const emailResult = await emailRes.json();
       if (!emailRes.ok) {
-        throw new Error(`Resend API error: ${JSON.stringify(emailResult.error || emailResult)}`);
+        const detail = await emailRes.text().catch(() => '');
+        throw new Error(`Resend API error: ${detail || emailRes.statusText}`);
       }
 
+      const emailResult = await emailRes.json().catch(() => ({}));
       console.log('Estimate email sent via Resend:', emailResult.id);
     } else {
-      console.log('Project Estimate Generated:\n', emailContent);
+      const sentEmail = await createMailTransport().sendMail({
+        from: process.env.SMTP_FROM || process.env.SMTP_USER,
+        to: CAREERS_TO_EMAIL,
+        replyTo: cleanEmail,
+        subject,
+        text: emailContent
+      });
+      console.log('Estimate email sent via SMTP:', sentEmail.messageId);
     }
 
     return res.status(200).json({ success: true });
   } catch (error) {
     console.error('Estimate Submission Error:', error);
+    if (['ETIMEDOUT', 'ESOCKET', 'ECONNECTION'].includes(error.code)) {
+      return res.status(504).json({ error: 'Email server connection timed out.' });
+    }
     return res.status(500).json({ error: 'Failed to submit estimate.' });
   }
 });
@@ -566,4 +559,6 @@ app.listen(PORT, () => {
   console.log(`J&co web running on http://localhost:${PORT}`);
   // eslint-disable-next-line no-console
   console.log(`Reviews DB path: ${DB_FILE}`);
+  // eslint-disable-next-line no-console
+  console.log(`Email delivery: ${hasResendConfig() ? 'Resend' : hasSmtpConfig() ? 'SMTP' : 'NOT CONFIGURED'} -> ${CAREERS_TO_EMAIL}`);
 });

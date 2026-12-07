@@ -1448,6 +1448,10 @@ body.modal-open {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.estimator-choice--wide {
+  grid-column: 1 / -1;
+}
+
 .estimator-options--tiers {
   grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
 }
